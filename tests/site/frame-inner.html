@@ -1,0 +1,17 @@
+<!doctype html><html><head><title>FC Inner</title></head><body>
+<div id="ed" contenteditable="true" role="textbox" aria-label="Post body" style="border:1px solid #888;min-height:40px"></div>
+<button id="in-btn" onclick="document.getElementById('res').textContent='inner clicked '+location.search">Inner button</button>
+<input id="in-text" aria-label="Inner field"
+  onkeydown="if (event.key === 'Enter') document.getElementById('res').textContent = 'enter in ' + this.value">
+<div id="res"></div>
+<button id="later-btn" onclick="setTimeout(() => { const p = document.createElement('p'); p.id = 'late'; p.textContent = 'Inner late'; document.body.appendChild(p); }, 400)">Inner later</button>
+<script>
+  // The same-site frame holds one more frame, to check frames inside frames.
+  if (!location.search) {
+    const f = document.createElement("iframe");
+    f.title = "Nested"; f.width = 300; f.height = 60;
+    f.srcdoc = "<button onclick=\"this.textContent='nested clicked'\">Nested button</button>";
+    document.body.appendChild(f);
+  }
+</script>
+</body></html>

@@ -1,0 +1,16 @@
+{
+  "name": "firefox-extension",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "build": "esbuild background.ts --bundle --outfile=dist/background.js && esbuild options.ts --bundle --outfile=dist/options.js && esbuild driver.ts --bundle --outfile=dist/driver.js && esbuild dialog-hook.ts --bundle --outfile=dist/dialog-hook.js && esbuild dialog-main.ts --bundle --outfile=dist/dialog-main.js",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@browser-control-mcp/common": "../common",
+    "@types/firefox-webext-browser": "^143.0.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.8.2"
+  }
+}

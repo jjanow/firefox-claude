@@ -1,0 +1,17 @@
+<!doctype html><html><head><title>FC Dialogs</title>
+<script>
+  // Like some site editors: a javascript: link calls a page function that alerts.
+  function SubmitGuide() { alert('Please enter a title'); }
+  function show(s) { document.getElementById('out').textContent = s; }
+</script></head><body>
+<h1>Dialogs</h1>
+<button id="alert-btn" onclick="alert('Please enter a title')">Alert</button>
+<a id="js-link" href="javascript:SubmitGuide()">Submit guide</a>
+<button id="confirm-btn" onclick="show('confirm:' + confirm('Delete it?'))">Confirm</button>
+<button id="prompt-btn" onclick="show('prompt:' + prompt('Your name?', 'Anon'))">Prompt</button>
+<button id="late-btn" onclick="setTimeout(() => alert('Late alert'), 150)">Late alert</button>
+<button id="later-btn" onclick="setTimeout(() => alert('Much later alert'), 1200)">Much later alert</button>
+<input id="dirty" aria-label="Unsaved text" oninput="window.onbeforeunload = (e) => { e.preventDefault(); return 'unsaved'; }">
+<a id="away" href="/page2.html">Leave</a>
+<div id="out"></div>
+</body></html>

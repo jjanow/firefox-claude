@@ -1,0 +1,130 @@
+<!doctype html><html><head><title>FC Typing</title>
+<style>#inner{height:150px;overflow-y:auto;border:1px solid #888} .spacer{height:40px} #lazy .spacer{height:120px}</style></head><body>
+<h1>Typing and lazy content</h1>
+
+<!-- Like ProseMirror: Enter is handled in keydown (cancelled) and starts a new <p>; a "\n" passed to
+     insertText is collapsed to a space, as rich editors do. -->
+<div id="pm" contenteditable="true" aria-label="Rich editor"><p><br></p></div>
+<div id="pmout"></div>
+
+<!-- Like a react-aria combobox: suggestions open only after real key presses; a value set all at once is
+     left uncommitted. -->
+<label for="combo">Skill</label> <input id="combo" role="combobox" autocomplete="off">
+<ul id="suggest"></ul>
+<div id="comboout"></div>
+
+<!-- Like react-aria's ComboBox: suggestions open only while the field has seen a focus event. In a window without OS
+     focus (or a background tab) focus() fires none, so the driver has to. Reports which kind of focus it saw. -->
+<label for="fcombo">Location</label> <input id="fcombo" role="combobox" autocomplete="off">
+<div id="fcomboout"></div>
+
+<div id="inner" aria-label="Inner list"></div>
+<div id="lazy"></div>
+<div id="lazyout"></div>
+
+<script>
+  const pm = document.getElementById("pm");
+  pm.addEventListener("beforeinput", (e) => {
+    if (e.inputType === "insertText" && e.data && e.data.includes("\n")) {
+      e.preventDefault();
+      document.execCommand("insertText", false, e.data.replace(/\n/g, " "));
+    }
+  });
+  // Like ProseMirror, the editor keeps its own model of the paragraphs and learns about DOM edits only in a
+  // MutationObserver, which runs after the typing script yields. Enter (handled in keydown) splits the model and
+  // redraws the DOM from it, so text typed just before an Enter that the observer has not seen yet is lost.
+  let model = [""];
+  const render = () => {
+    pmObs.disconnect();
+    pm.innerHTML = "";
+    for (const t of model) {
+      const p = document.createElement("p");
+      if (t) p.textContent = t; else p.appendChild(document.createElement("br"));
+      pm.appendChild(p);
+    }
+    const last = pm.lastChild, r = document.createRange();
+    r.selectNodeContents(last); r.collapse(false);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    pmObs.observe(pm, { childList: true, subtree: true, characterData: true });
+  };
+  // Text typed straight into the editor (after select-all wiped the <p>) is wrapped back into a paragraph.
+  const pmObs = new MutationObserver(() => {
+    const stray = Array.from(pm.childNodes).filter((n) => n.nodeName !== "P");
+    if (stray.length) {
+      const p = document.createElement("p");
+      pm.insertBefore(p, stray[0]);
+      for (const n of stray) if (n.nodeName !== "BR") p.appendChild(n); else n.remove();
+      const r = document.createRange(); r.selectNodeContents(p); r.collapse(false);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    }
+    model = Array.from(pm.querySelectorAll("p")).map((p) => p.textContent);
+    pmObs.takeRecords();
+  });
+  pmObs.observe(pm, { childList: true, subtree: true, characterData: true });
+  pm.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    model.push("");
+    render();
+  });
+  const showPm = () => {
+    const paras = Array.from(pm.querySelectorAll("p")).map((p) => p.textContent);
+    document.getElementById("pmout").textContent = `paras:${paras.length}:${paras.join("|")}`;
+  };
+  new MutationObserver(showPm).observe(pm, { childList: true, subtree: true, characterData: true });
+
+  const combo = document.getElementById("combo");
+  let keys = 0;
+  combo.addEventListener("keydown", (e) => { if (e.key.length === 1) keys++; });
+  combo.addEventListener("input", (e) => {
+    const typed = keys > 0 && e.inputType === "insertText" && e.data && e.data.length === 1;
+    const ul = document.getElementById("suggest");
+    ul.innerHTML = "";
+    if (typed && combo.value) {
+      for (const s of ["Python", "TypeScript", "Rust"]) {
+        if (s.toLowerCase().startsWith(combo.value.toLowerCase())) {
+          const li = document.createElement("li"); li.textContent = "suggest:" + s; ul.appendChild(li);
+        }
+      }
+    }
+    document.getElementById("comboout").textContent = `combo keys:${keys} value:${combo.value} ${typed ? "open" : "closed"}`;
+  });
+
+  const fcombo = document.getElementById("fcombo");
+  let focused = "none";
+  fcombo.addEventListener("focus", (e) => { focused = e.isTrusted ? "browser" : "driver"; });
+  fcombo.addEventListener("blur", () => { focused = "none"; });
+  fcombo.addEventListener("input", () => {
+    const open = focused !== "none" && fcombo.value;
+    document.getElementById("fcomboout").textContent = `fcombo focus:${focused} value:${fcombo.value} ${open ? "open" : "closed"}`;
+  });
+
+  // Lazy content: the page and an inner panel each add a batch when scrolled near their bottom.
+  let pageBatches = 0, innerBatches = 0;
+  const lazy = document.getElementById("lazy"), inner = document.getElementById("inner");
+  function addPage() {
+    if (pageBatches >= 5) return;
+    pageBatches++;
+    for (let i = 1; i <= 10; i++) {
+      const d = document.createElement("div"); d.className = "spacer";
+      d.textContent = `Lazy item ${(pageBatches - 1) * 10 + i}`; lazy.appendChild(d);
+    }
+  }
+  function addInner() {
+    if (innerBatches >= 3) return;
+    innerBatches++;
+    for (let i = 1; i <= 10; i++) {
+      const d = document.createElement("div"); d.className = "spacer";
+      d.textContent = `Inner item ${(innerBatches - 1) * 10 + i}`; inner.appendChild(d);
+    }
+  }
+  addPage(); addInner();
+  window.addEventListener("scroll", () => {
+    const se = document.scrollingElement;
+    if (se.scrollTop + se.clientHeight > se.scrollHeight - 100) setTimeout(addPage, 200);
+  });
+  inner.addEventListener("scroll", () => {
+    if (inner.scrollTop + inner.clientHeight > inner.scrollHeight - 50) setTimeout(addInner, 200);
+  });
+</script>
+</body></html>

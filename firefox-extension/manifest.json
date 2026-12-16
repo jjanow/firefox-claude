@@ -1,0 +1,38 @@
+{
+  "manifest_version": 2,
+  "name": "Firefox Claude",
+  "version": "2.0.0",
+  "description": "Lets your local Claude Code sessions read and drive this browser through a native messaging bridge.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "firefox-claude@local",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "history",
+    "storage",
+    "activeTab",
+    "nativeMessaging",
+    "scripting",
+    "webNavigation"
+  ],
+  "optional_permissions": [
+    "<all_urls>",
+    "*://*/*",
+    "find"
+  ],
+  "background": {
+    "scripts": ["dist/background.js"]
+  },
+  "browser_action": {
+    "default_icon": "assets/screenshot.svg",
+    "default_title": "Firefox Claude: allow a screenshot of this tab"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  }
+}

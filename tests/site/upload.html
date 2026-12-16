@@ -1,0 +1,31 @@
+<!doctype html><html><head><title>FC Upload</title></head><body>
+<h1>Upload test</h1>
+<label>Document <input type="file" id="one" accept=".txt,text/plain"></label>
+<label>Several <input type="file" id="many" multiple></label>
+<label>Not a file input <input type="text" id="text"></label>
+<pre id="out"></pre>
+<script>
+// Page script: reads what the input holds with FileReader, as a site would before uploading it.
+function show(ev) {
+  const input = ev.target;
+  const files = Array.from(input.files);
+  Promise.all(files.map(f => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const b = new Uint8Array(r.result);
+      let sum = 0;
+      for (let i = 0; i < b.length; i++) sum = (sum + b[i]) >>> 0;
+      const text = new TextDecoder().decode(b.subarray(0, 60));
+      resolve(`${ev.type}:${input.id} file:${f.name} size:${f.size} type:${f.type} sum:${sum} text:${text}`);
+    };
+    r.onerror = () => reject(r.error);
+    r.readAsArrayBuffer(f);
+  }))).then(lines => {
+    document.getElementById("out").textContent += lines.join("\n") + "\n";
+  }, e => { document.getElementById("out").textContent += "read error: " + e + "\n"; });
+}
+document.getElementById("one").addEventListener("change", show);
+document.getElementById("many").addEventListener("change", show);
+document.addEventListener("input", e => { if (e.target.type === "file") document.getElementById("out").textContent += `input-event:${e.target.id}\n`; });
+</script>
+</body></html>

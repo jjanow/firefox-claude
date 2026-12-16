@@ -1,0 +1,560 @@
+/**
+ * Options page script for Browser Control MCP extension
+ */
+import {
+  AVAILABLE_TOOLS,
+  getAllToolSettings,
+  setToolEnabled,
+  getDomainDenyList,
+  setDomainDenyList,
+  getAuditLog,
+  clearAuditLog,
+  getToolNameById,
+} from "./extension-config";
+import { getDialogSettings, setDialogSettings } from "./dialogs";
+
+const toolSettingsContainer = document.getElementById(
+  "tool-settings-container"
+) as HTMLDivElement;
+const domainDenyListTextarea = document.getElementById(
+  "domain-deny-list"
+) as HTMLTextAreaElement;
+const saveDomainListsButton = document.getElementById(
+  "save-domain-lists"
+) as HTMLButtonElement;
+const domainStatusElement = document.getElementById(
+  "domain-status"
+) as HTMLDivElement;
+const auditLogContainer = document.getElementById("audit-log-container") as HTMLDivElement;
+const clearAuditLogButton = document.getElementById("clear-audit-log") as HTMLButtonElement;
+const auditLogStatusElement = document.getElementById("audit-log-status") as HTMLDivElement;
+
+/**
+ * Creates the tool settings UI
+ */
+async function createToolSettingsUI() {
+  const toolSettings = await getAllToolSettings();
+
+  // Clear existing content
+  toolSettingsContainer.innerHTML = "";
+
+  // Create a toggle switch for each tool
+  AVAILABLE_TOOLS.forEach((tool) => {
+    const isEnabled = toolSettings[tool.id] === true;
+
+    const toolRow = document.createElement("div");
+    toolRow.className = "tool-row";
+
+    const labelContainer = document.createElement("div");
+    labelContainer.className = "tool-label-container";
+
+    const toolName = document.createElement("div");
+    toolName.className = "tool-name";
+    toolName.textContent = tool.name;
+
+    const toolDescription = document.createElement("div");
+    toolDescription.className = "tool-description";
+    toolDescription.textContent = tool.description;
+
+    labelContainer.appendChild(toolName);
+    labelContainer.appendChild(toolDescription);
+
+    const toggleContainer = document.createElement("label");
+    toggleContainer.className = "toggle-switch";
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = isEnabled;
+    checkbox.dataset.toolId = tool.id;
+    checkbox.addEventListener("change", handleToolToggle);
+
+    const slider = document.createElement("span");
+    slider.className = "slider";
+
+    toggleContainer.appendChild(checkbox);
+    toggleContainer.appendChild(slider);
+
+    toolRow.appendChild(labelContainer);
+    toolRow.appendChild(toggleContainer);
+
+    toolSettingsContainer.appendChild(toolRow);
+  });
+}
+
+/**
+ * Handles toggling a tool on/off
+ */
+async function handleToolToggle(event: Event) {
+  const checkbox = event.target as HTMLInputElement;
+  const toolId = checkbox.dataset.toolId;
+  const isEnabled = checkbox.checked;
+
+  if (!toolId) {
+    console.error("Tool ID not found");
+    return;
+  }
+
+  try {
+    await setToolEnabled(toolId, isEnabled);
+    // No status message displayed
+  } catch (error) {
+    console.error("Error saving tool setting:", error);
+
+    // Revert the checkbox state
+    checkbox.checked = !isEnabled;
+  }
+}
+
+/**
+ * Loads the domain lists from storage and displays them
+ */
+async function loadDomainLists() {
+  try {
+    // Load deny list
+    const denyList = await getDomainDenyList();
+    domainDenyListTextarea.value = denyList.join("\n");
+  } catch (error) {
+    console.error("Error loading domain lists:", error);
+    domainStatusElement.textContent =
+      "Error loading domain lists. Please check console for details.";
+    domainStatusElement.style.color = "red";
+    setTimeout(() => {
+      domainStatusElement.textContent = "";
+      domainStatusElement.style.color = "";
+    }, 3000);
+  }
+}
+
+/**
+ * Saves the domain lists to storage
+ */
+async function saveDomainLists(event: MouseEvent) {
+  if (!event.isTrusted) {
+    return;
+  }
+
+  try {
+    // Parse deny list (split by newlines and filter out empty lines)
+    const denyListText = domainDenyListTextarea.value.trim();
+    const denyList = denyListText
+      ? denyListText
+          .split("\n")
+          .map((domain) => domain.trim())
+          .filter(Boolean)
+      : [];
+
+    // Save to storage
+    await setDomainDenyList(denyList);
+
+    // Show success message
+    domainStatusElement.textContent = "Domain deny list saved successfully!";
+    domainStatusElement.style.color = "#4caf50";
+    setTimeout(() => {
+      domainStatusElement.textContent = "";
+      domainStatusElement.style.color = "";
+    }, 3000);
+  } catch (error) {
+    console.error("Error saving domain lists:", error);
+    domainStatusElement.textContent = "Failed to save domain lists";
+    domainStatusElement.style.color = "red";
+    setTimeout(() => {
+      domainStatusElement.textContent = "";
+      domainStatusElement.style.color = "";
+    }, 3000);
+  }
+}
+
+/**
+ * Loads the audit log from storage and displays it
+ */
+async function loadAuditLog() {
+  try {
+    const auditLog = await getAuditLog();
+    
+    // Clear existing content
+    auditLogContainer.innerHTML = "";
+    
+    if (auditLog.length === 0) {
+      // Show empty state
+      const emptyDiv = document.createElement("div");
+      emptyDiv.className = "audit-log-empty";
+      emptyDiv.textContent = "No tool usage recorded yet.";
+      auditLogContainer.appendChild(emptyDiv);
+      return;
+    }
+    
+    // Create table
+    const table = document.createElement("table");
+    table.className = "audit-log-table";
+    
+    // Create header
+    const thead = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    
+    const headers = ["Tool", "Timestamp", "Domain"];
+    headers.forEach(headerText => {
+      const th = document.createElement("th");
+      th.textContent = headerText;
+      headerRow.appendChild(th);
+    });
+    
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+    
+    // Create body
+    const tbody = document.createElement("tbody");
+    
+    auditLog.forEach(entry => {
+      const row = document.createElement("tr");
+      
+      // Tool name
+      const toolCell = document.createElement("td");
+      toolCell.textContent = getToolNameById(entry.toolId) + (entry.detail ? `: ${entry.detail}` : "");
+      row.appendChild(toolCell);
+      
+      // Timestamp
+      const timestampCell = document.createElement("td");
+      timestampCell.className = "audit-log-timestamp";
+      const date = new Date(entry.timestamp);
+      timestampCell.textContent = date.toLocaleString();
+      row.appendChild(timestampCell);
+      
+      // URL Domain
+      const urlCell = document.createElement("td");
+      urlCell.className = "audit-log-url";
+      if (entry.url) {
+        // Show only the domain part of the URL
+        try {
+          const urlObj = new URL(entry.url);
+          urlCell.textContent = urlObj.hostname;
+        } catch (e) {
+          console.error("Invalid URL in audit log entry:", e);
+          urlCell.textContent = "Invalid URL";
+        }
+      } else {
+        urlCell.textContent = "-";
+      }
+      row.appendChild(urlCell);
+      
+      tbody.appendChild(row);
+    });
+    
+    table.appendChild(tbody);
+    auditLogContainer.appendChild(table);
+    
+  } catch (error) {
+    console.error("Error loading audit log:", error);
+    auditLogContainer.innerHTML = '<div class="audit-log-empty">Error loading audit log. Please check console for details.</div>';
+  }
+}
+
+/**
+ * Clears the audit log
+ */
+async function handleClearAuditLog(event: MouseEvent) {
+  if (!event.isTrusted) {
+    return;
+  }
+
+  try {
+    await clearAuditLog();
+    
+    // Reload the audit log display
+    await loadAuditLog();
+    
+    // Show success message
+    auditLogStatusElement.textContent = "Audit log cleared successfully!";
+    auditLogStatusElement.style.color = "#4caf50";
+    setTimeout(() => {
+      auditLogStatusElement.textContent = "";
+      auditLogStatusElement.style.color = "";
+    }, 3000);
+  } catch (error) {
+    console.error("Error clearing audit log:", error);
+    auditLogStatusElement.textContent = "Failed to clear audit log";
+    auditLogStatusElement.style.color = "red";
+    setTimeout(() => {
+      auditLogStatusElement.textContent = "";
+      auditLogStatusElement.style.color = "";
+    }, 3000);
+  }
+}
+
+/**
+ * Initializes the collapsible sections
+ */
+function initializeCollapsibleSections() {
+  const sectionHeaders = document.querySelectorAll(".section-container > h2");
+
+  sectionHeaders.forEach((header) => {
+    // Add click event listener to toggle section visibility
+    header.addEventListener("click", (event) => {
+      event.preventDefault();
+
+      // Toggle the collapsed class on the header
+      header.classList.toggle("collapsed");
+
+      // Toggle the collapsed class on the section content
+      const sectionContent = header.nextElementSibling as HTMLElement;
+      sectionContent.classList.toggle("collapsed");
+    });
+  });
+}
+
+function showPermissionRequest(url: string) {
+  if (!/^https?:$/.test(new URL(url).protocol)) return;
+  const domain = new URL(url).hostname;
+  const pattern = `${new URL(url).protocol}//${domain}/*`;
+
+  // Show the modal and hide the main content
+  const modal = document.getElementById("permission-modal") as HTMLDivElement;
+  const mainContent = document.getElementById("main-content") as HTMLDivElement;
+  const domainElement = document.getElementById("permission-domain") as HTMLDivElement;
+  const grantBtn = document.getElementById("grant-btn") as HTMLButtonElement;
+  const cancelBtn = document.getElementById("cancel-btn") as HTMLButtonElement;
+  const permissionText = document.getElementById("permission-text") as HTMLParagraphElement;
+
+  // Set the domain in the modal
+  domainElement.textContent = domain;
+  
+  // Update permission text for URL permission
+  permissionText.textContent = "This will allow the extension to interact with pages on this domain as requested by the MCP server.";
+
+  // Show modal and blur main content
+  modal.classList.remove("hidden");
+  mainContent.classList.add("modal-open");
+
+  // Handle grant permission button click
+  const handleGrant = async () => {
+    try {
+      const granted = await browser.permissions.request({
+        origins: [pattern],
+      });
+
+      if (granted) {
+        // Permission granted, close the window or redirect back
+        window.close();
+      } else {
+        // Permission denied, hide modal and show main content
+        hidePermissionModal();
+      }
+    } catch (error) {
+      console.error("Error requesting permission:", error);
+      hidePermissionModal();
+    }
+  };
+
+  // Handle cancel button click
+  const handleCancel = () => {
+    hidePermissionModal();
+  };
+
+  // Add event listeners
+  grantBtn.addEventListener("click", handleGrant);
+  cancelBtn.addEventListener("click", handleCancel);
+
+  // Store references to remove listeners later
+  (window as any).permissionHandlers = {
+    handleGrant,
+    handleCancel,
+    grantBtn,
+    cancelBtn
+  };
+}
+
+function showGlobalPermissionRequest(permissions: string[]) {
+  // Show the modal and hide the main content
+  const modal = document.getElementById("permission-modal") as HTMLDivElement;
+  const mainContent = document.getElementById("main-content") as HTMLDivElement;
+  const domainElement = document.getElementById("permission-domain") as HTMLDivElement;
+  const grantBtn = document.getElementById("grant-btn") as HTMLButtonElement;
+  const cancelBtn = document.getElementById("cancel-btn") as HTMLButtonElement;
+  const permissionText = document.getElementById("permission-text") as HTMLParagraphElement;
+
+  // Set the permissions in the modal
+  domainElement.textContent = permissions.join(", ");
+  
+  // Update permission text for global permissions
+  permissionText.textContent = "This will allow the extension to use these browser capabilities as requested by the MCP server.";
+
+  // Show modal and blur main content
+  modal.classList.remove("hidden");
+  mainContent.classList.add("modal-open");
+
+  // Handle grant permission button click
+  const handleGrant = async () => {
+    try {
+      const granted = await browser.permissions.request({
+        permissions: permissions as browser.permissions.Permissions["permissions"],
+      });
+
+      if (granted) {
+        // Permission granted, close the window or redirect back
+        window.close();
+      } else {
+        // Permission denied, hide modal and show main content
+        hidePermissionModal();
+      }
+    } catch (error) {
+      console.error("Error requesting permission:", error);
+      hidePermissionModal();
+    }
+  };
+
+  // Handle cancel button click
+  const handleCancel = () => {
+    hidePermissionModal();
+  };
+
+  // Add event listeners
+  grantBtn.addEventListener("click", handleGrant);
+  cancelBtn.addEventListener("click", handleCancel);
+
+  // Store references to remove listeners later
+  (window as any).permissionHandlers = {
+    handleGrant,
+    handleCancel,
+    grantBtn,
+    cancelBtn
+  };
+}
+
+function hidePermissionModal() {
+  const modal = document.getElementById("permission-modal") as HTMLDivElement;
+  const mainContent = document.getElementById("main-content") as HTMLDivElement;
+
+  // Hide modal and restore main content
+  modal.classList.add("hidden");
+  mainContent.classList.remove("modal-open");
+
+  // Clean up event listeners
+  const handlers = (window as any).permissionHandlers;
+  if (handlers) {
+    handlers.grantBtn.removeEventListener("click", handlers.handleGrant);
+    handlers.cancelBtn.removeEventListener("click", handlers.handleCancel);
+    delete (window as any).permissionHandlers;
+  }
+}
+
+const bridgeStatusElement = document.getElementById("bridge-status") as HTMLDivElement;
+const grantedSitesElement = document.getElementById("granted-sites") as HTMLDivElement;
+const sitesStatusElement = document.getElementById("sites-status") as HTMLDivElement;
+
+async function loadBridgeStatus() {
+  try {
+    const st = await browser.runtime.sendMessage({ type: "get-bridge-status" });
+    if (st?.connected) {
+      bridgeStatusElement.textContent = "Connected. Claude Code sessions can use this browser.";
+      bridgeStatusElement.style.color = "#2b8a3e";
+    } else {
+      bridgeStatusElement.textContent = `Not connected: ${st?.error ?? "starting…"} (see README for the install step)`;
+      bridgeStatusElement.style.color = "#c92a2a";
+    }
+  } catch (e) {
+    bridgeStatusElement.textContent = `Status unavailable: ${e}`;
+  }
+}
+
+async function loadGrantedSites() {
+  const perms = await browser.permissions.getAll();
+  const origins = perms.origins ?? [];
+  grantedSitesElement.innerHTML = "";
+  if (origins.length === 0) {
+    grantedSitesElement.textContent = "No sites allowed yet.";
+    return;
+  }
+  for (const origin of origins) {
+    const row = document.createElement("div");
+    row.className = "tool-row";
+    const label = document.createElement("div");
+    label.className = "tool-name";
+    label.textContent = origin === "<all_urls>" || origin === "*://*/*" ? `${origin} (all sites)` : origin;
+    const btn = document.createElement("button");
+    btn.className = "cancel-button";
+    btn.textContent = "Revoke";
+    btn.addEventListener("click", async () => {
+      await browser.permissions.remove({ origins: [origin] });
+      await loadGrantedSites();
+    });
+    row.appendChild(label);
+    row.appendChild(btn);
+    grantedSitesElement.appendChild(row);
+  }
+}
+
+async function allowAllSites(event: MouseEvent) {
+  if (!event.isTrusted) return;
+  const ok = await browser.permissions.request({ origins: ["<all_urls>", "*://*/*"] });
+  sitesStatusElement.textContent = ok ? "All sites allowed." : "Not changed.";
+  await loadGrantedSites();
+}
+
+async function revokeAllSites(event: MouseEvent) {
+  if (!event.isTrusted) return;
+  const perms = await browser.permissions.getAll();
+  if (perms.origins?.length) await browser.permissions.remove({ origins: perms.origins });
+  sitesStatusElement.textContent = "All site access revoked.";
+  await loadGrantedSites();
+}
+
+const autoDismissCheckbox = document.getElementById("auto-dismiss-alerts") as HTMLInputElement;
+
+async function loadDialogSettings() {
+  autoDismissCheckbox.checked = (await getDialogSettings()).autoDismissAlerts;
+}
+
+async function handleAutoDismissToggle(event: Event) {
+  if (!event.isTrusted) {
+    autoDismissCheckbox.checked = !autoDismissCheckbox.checked;
+    return;
+  }
+  await setDialogSettings({ autoDismissAlerts: autoDismissCheckbox.checked });
+}
+
+// Initialize the page
+autoDismissCheckbox.addEventListener("change", handleAutoDismissToggle);
+saveDomainListsButton.addEventListener("click", saveDomainLists);
+(document.getElementById("allow-all-sites") as HTMLButtonElement).addEventListener("click", allowAllSites);
+(document.getElementById("revoke-all-sites") as HTMLButtonElement).addEventListener("click", revokeAllSites);
+clearAuditLogButton.addEventListener("click", handleClearAuditLog);
+document.addEventListener("DOMContentLoaded", () => {
+  loadBridgeStatus();
+  loadGrantedSites();
+  createToolSettingsUI();
+  loadDialogSettings();
+  loadDomainLists();
+  loadAuditLog();
+  initializeCollapsibleSections();
+
+  // Ensure modal is hidden by default
+  const modal = document.getElementById("permission-modal") as HTMLDivElement;
+  const mainContent = document.getElementById("main-content") as HTMLDivElement;
+  modal.classList.add("hidden");
+  mainContent.classList.remove("modal-open");
+
+  const params = new URLSearchParams(window.location.search);
+  const requestUrl = params.get("requestUrl");
+  const requestPermissions = params.get("requestPermissions");
+
+  if (requestUrl) {
+    // Show UI for requesting permission for this specific URL
+    showPermissionRequest(requestUrl);
+  } else if (requestPermissions) {
+    // Show UI for requesting global permissions
+    try {
+      const permissions = JSON.parse(requestPermissions);
+      // Only the optional API permissions the extension actually uses may be requested this way.
+      if (Array.isArray(permissions) && permissions.every((p) => p === "find")) {
+        showGlobalPermissionRequest(permissions);
+      }
+    } catch (error) {
+      console.error("Error parsing requestPermissions:", error);
+    }
+  }
+
+  // Add interval to refresh the audit log every 5 seconds:
+  setInterval(() => {
+    loadAuditLog();
+    loadBridgeStatus();
+  }, 5000);
+});

@@ -1,0 +1,25 @@
+<!doctype html><html><head><title>FC Frames</title></head><body>
+<h1>Frames page</h1>
+<button id="top-btn" onclick="document.getElementById('out').textContent='top clicked'">Top button</button>
+<div id="out"></div>
+<!-- A native select hidden behind a custom dropdown, as react-aria's HiddenSelect does it -->
+<div style="position:relative">
+  <div aria-hidden="true" style="position:fixed;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap">
+    <label><select id="hs" aria-label="Hidden choice" tabindex="-1" onchange="document.getElementById('out').textContent='hidden select:'+this.value">
+      <option value="a">Alpha</option><option value="b">Beta</option></select></label></div>
+  <button id="fake-dd" aria-haspopup="listbox">Choose (custom dropdown)</button>
+</div>
+<p>Same-site frame:</p>
+<iframe id="same" title="Composer" src="/frame-inner.html" width="520" height="260"></iframe>
+<p>Other sites:</p>
+<iframe id="cross" title="Cross site" width="420" height="200"></iframe>
+<iframe id="deny" title="Denied site" width="420" height="200"></iframe>
+<iframe id="inline" title="Inline" width="300" height="80"
+  srcdoc="<button onclick=&quot;this.textContent='inline clicked'&quot;>Inline button</button>"></iframe>
+<iframe id="hidden" title="Hidden frame" style="display:none" src="/frame-inner.html?hidden"></iframe>
+<script>
+  // Same server, other hosts: other origins (127.0.0.2 is granted only once all sites are; 127.0.0.3 gets deny-listed)
+  document.getElementById("cross").src = "http://127.0.0.2:" + location.port + "/frame-inner.html?cross";
+  document.getElementById("deny").src = "http://127.0.0.3:" + location.port + "/frame-inner.html?deny";
+</script>
+</body></html>

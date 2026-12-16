@@ -1,0 +1,9 @@
+{
+  "name": "firefox-claude",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "build": "cd mcp-server && npm run build && cd ../firefox-extension && npm run build",
+    "test": "python3 -I tests/e2e.py"
+  }
+}

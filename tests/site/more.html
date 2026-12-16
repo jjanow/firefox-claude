@@ -1,0 +1,19 @@
+<!doctype html><html><head><title>FC More</title></head><body>
+<h1>Grows on click</h1>
+<ul id="list"></ul>
+<button id="more" onclick="add()">Show more</button>
+<a href="/page2.html">Show all</a>
+<form onsubmit="event.preventDefault(); document.getElementById('log').textContent = 'form submitted';">
+  <button type="submit">Load more</button></form>
+<button onclick="document.getElementById('log').textContent = 'less clicked'">Show less</button>
+<div id="log"></div>
+<script>
+  let n = 0;
+  function add() {
+    const ul = document.getElementById("list");
+    for (let i = 0; i < 5; i++) { const li = document.createElement("li"); li.textContent = "Item " + (++n); ul.appendChild(li); }
+    if (n >= 20) document.getElementById("more").remove();
+  }
+  add();
+</script>
+</body></html>

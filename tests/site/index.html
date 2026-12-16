@@ -1,0 +1,15 @@
+<!doctype html><html><head><title>FC Test Page</title></head><body>
+<h1>Test form</h1>
+<form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent='submitted:'+document.getElementById('name').value+':'+document.getElementById('color').value+':'+document.getElementById('agree').checked;">
+<label for="name">Your name</label> <input id="name" name="name" placeholder="Name">
+<label>Password <input type="password" id="pw" value="secret123"></label>
+<select id="color" aria-label="Favourite colour"><option value="r">Red</option><option value="g">Green</option><option value="b">Blue</option></select>
+<label><input type="checkbox" id="agree"> I agree</label>
+<button type="submit">Send</button>
+</form>
+<div id="out"></div>
+<button id="later" onclick="setTimeout(()=>{const d=document.createElement('p');d.id='late';d.textContent='Late arrival';document.body.appendChild(d)},500)">Make it late</button>
+<div style="cursor:pointer" onclick="this.textContent='div clicked'">Fake button</div>
+<a href="/page2.html">Go to page two</a>
+<div style="height:3000px"></div><p>Bottom text</p>
+</body></html>

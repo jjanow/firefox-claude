@@ -1,0 +1,25 @@
+<!doctype html><html><head><title>Framework Inputs</title></head><body>
+<h1>Framework-style inputs</h1>
+<label for="r">Controlled field</label> <input id="r">
+<div id="rout"></div>
+<div id="ed" contenteditable="true" aria-label="Rich editor" style="min-height:2em;border:1px solid #888"></div>
+<div id="edout"></div>
+<script>
+  // Mimics React's value tracker: assignments through the instance property update the tracker,
+  // and an input event only counts when the DOM value differs from what the tracker last saw.
+  const inp = document.getElementById("r");
+  const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  let tracked = "";
+  Object.defineProperty(inp, "value", {
+    configurable: true,
+    get() { return desc.get.call(this); },
+    set(v) { tracked = String(v); desc.set.call(this, v); },
+  });
+  inp.addEventListener("input", () => {
+    const v = desc.get.call(inp);
+    if (v !== tracked) { tracked = v; document.getElementById("rout").textContent = "framework saw:" + v; }
+  });
+  const ed = document.getElementById("ed");
+  ed.addEventListener("input", () => { document.getElementById("edout").textContent = "editor has:" + ed.textContent; });
+</script>
+</body></html>
