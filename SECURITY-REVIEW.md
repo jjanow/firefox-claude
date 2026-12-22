@@ -112,12 +112,20 @@ untrusted data. This is not a guarantee. The real limits are the per-site grants
   any of the answer is read; an answer that is not a PDF is refused, naming only its content type. Remaining gaps: the
   request also goes out for the other pages Firefox closes to add-ons (its JSON viewer, error pages), since only the
   answer tells them apart; and a
-  redirect is followed before its target can be checked, so with **Allow all sites** a deny-listed site can receive
+  redirect is followed before its target can be checked, so a deny-listed site or one without a grant can receive
   the request (its answer is never read), and only
   the last address of a chain is checked. Limits: 50 MB, 15 s for the download, 8 s to open, about 10 s of text per
-  call. Container tabs are requested without cookies and the result says so; private windows are refused. The PDF is
+  call. Private windows are refused. The PDF is
   parsed in a worker by pdf.js, which is packed into the add-on (nothing is loaded from the network, and the add-on's
   content security policy blocks `eval`). It is a parser of untrusted files: keep `pdfjs-dist` up to date.
+- **PDFs in container tabs** (2026-12-22): the background page only has the cookies of tabs without a container, so it
+  opens the add-on's own `pdf-helper.html` as a background tab in the PDF tab's container and has that page download
+  the address. All checks and limits above stay in the background page, which passes the tab's own address and takes the
+  answer piece by piece. The container is always the tab's own, never one Claude names, so one container's sign-ins
+  are not used for another's tab. Web pages can't open or load the helper page, and it acts only for the background
+  page, on a one-time id; left alone, it closes itself. This needs the `cookies` permission (Firefox demands it for
+  opening a tab in a container). With it the add-on *could* read cookies of granted sites, `HttpOnly` ones included;
+  its code never calls `browser.cookies`, and no tool offers it.
 - **Reloading the add-on** (`reload-extension`, 2026-12-14): reloads the add-on from its folder, so Claude can pick
   up a version it rebuilt. It can only load what is on disk, which a local process could already change. Its own
   switch ("Reload the add-on", on by default); the reload is audit-logged, the `extension-info` polls that follow

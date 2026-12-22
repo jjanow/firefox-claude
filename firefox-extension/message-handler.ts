@@ -32,6 +32,7 @@ import {
   watchDialog,
   withTimeout,
 } from "./dialogs";
+import { isHelperTab } from "./container-fetch";
 import { parsePages, readPdf } from "./pdf-reader";
 import { type Driver, PromptPress } from "./prompt-press";
 import { describeUpload, discardFiles, stageChunk, takeFiles } from "./uploads";
@@ -442,6 +443,7 @@ export class MessageHandler {
     const tabs = await browser.tabs.query({});
     const out: BrowserTab[] = [];
     for (const t of tabs) {
+      if (isHelperTab(t)) continue; // gone in a moment
       const hidden = t.url ? await isDomainInDenyList(t.url) : false;
       out.push({
         id: t.id,

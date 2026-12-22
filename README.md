@@ -122,8 +122,9 @@ can't be read, each with an error that says why:
 - `file:` and `blob:` tabs, and private windows.
 - PDFs inside a page (iframes): open the PDF's own address in a tab.
 
-A tab in a container has its own sign-ins, which the add-on can't use: it asks without any cookies, so a public PDF
-works (the result says how it was downloaded) and one behind a sign-in gives an error.
+A tab in a container has its own sign-ins. For a PDF there, the add-on opens a tab of its own in the same container, in
+the background, downloads the PDF from it and closes it again, so you may see a tab come and go. This takes the
+`cookies` permission, which Firefox requires for opening a tab in a container; the add-on never reads cookies itself.
 
 ### Uploading files
 
@@ -177,6 +178,9 @@ python3 -I tests/e2e.py                     # private test socket
 DEFAULT_SOCKET=1 python3 -I tests/e2e.py    # the real socket path (only while your own Firefox doesn't have the add-on loaded)
 ```
 
+To save time, run its four parts side by side, each with its own lane: `E2E_LANE=1 E2E_PART=pdf`, and likewise `pages`,
+`dialogs` and `tools`.
+
 Starts a headless Firefox with a throwaway profile and the add-on loaded temporarily, runs the real MCP server
 against local test pages, and checks every tool, including the permission prompts and JavaScript dialogs (the test
 answers dialogs through WebDriver, as the user would). Your running Firefox is not touched. The test is Linux-only.
@@ -196,5 +200,6 @@ desktop of its own (needs `kwin_wayland`); in the end-to-end test a stand-in pla
   click-password-manager-prompt)
 - `firefox-extension/`: `background.ts`, `native-client.ts`, `message-handler.ts` (commands and permission checks),
   `driver.ts` (in-page actions), `uploads.ts` (upload staging), `prompt-press.ts` + `prompt-driver.ts` (finding and watching the
-  password manager's prompt), `pdf-reader.ts` (text of PDF tabs),
+  password manager's prompt), `pdf-reader.ts` (text of PDF tabs), `container-fetch.ts` + `pdf-helper.ts` (downloading one in
+  its container),
   `dialogs.ts` + `dialog-hook.ts` + `dialog-main.ts` (JavaScript dialogs), options page

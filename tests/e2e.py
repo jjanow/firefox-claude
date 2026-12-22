@@ -13,6 +13,11 @@ if SCRATCH_TOOLS:
 REPO = os.path.dirname(HERE)
 # Runs side by side need different E2E_LANE numbers (0-9): each gets its own ports and socket.
 LANE = int(os.environ.get("E2E_LANE", "0"))
+# E2E_PART=pdf runs the PDF steps, =pages the basics and frames, =dialogs the dialogs, =tools uploads,
+# prompt and reload: four lanes side by side cover the whole test.
+PART = os.environ.get("E2E_PART", "all")
+assert PART in ("all", "pdf", "pages", "dialogs", "tools"), "E2E_PART is all, pdf, pages, dialogs or tools"
+class PartDone(Exception): pass
 # DEFAULT_SOCKET=1 exercises the real, environment-independent socket path (do not run while your own
 # Firefox has the extension loaded: the test browser would then refuse to take over).
 USE_DEFAULT = os.environ.get("DEFAULT_SOCKET") == "1"
@@ -98,6 +103,9 @@ class SiteHandler(http.server.SimpleHTTPRequestHandler):
         elif path == "/pdf/framed": kind, body = "text/html", b'<h1>Holder</h1><iframe src="/pdf/report" width="400" height="300"></iframe>'
         elif path == "/pdf/once" and not nav: kind, body = "text/html", b"<p>This link has expired SECRETPAGE"
         elif path == "/pdf/gone" and not nav: status, kind, body = 403, "text/html", b"no"
+        elif path == "/pdf/big":  # 40 MB: a comment, then the end of the file again
+            body = report + b"%" + b"x" * (40 * 1024 * 1024) + b"\n" + report[report.rindex(b"startxref"):]
+        elif path == "/pdf/slow" and not nav: time.sleep(2.5)
         elif path == "/pdf/huge" and not nav: headers = {"Content-Length": str(60 * 1024 * 1024)}
         elif path.startswith("/pdf/to-") and not nav:  # /pdf/to-HOST redirects there
             status, headers, body = 302, {"Location": f"http://{path[8:]}:{HPORT}/pdf/report"}, b""
@@ -469,6 +477,70 @@ def open_pdf(mcp, path, host="127.0.0.1"):
     t = int(mcp.call("open-browser-tab", url=f"http://{host}:{HPORT}/pdf/{path}")[1].rsplit(" ", 1)[1]); time.sleep(1.2)
     return t
 
+def in_chrome(m, script, *args):
+    """Runs a script in Firefox's own window, with what the user's hands or eyes would do there."""
+    m.cmd("Marionette:SetContext", {"value": "chrome"})
+    try: return m.cmd("WebDriver:ExecuteScript", {"args": list(args), "script": """
+        const w = Services.wm.getMostRecentWindow("navigator:browser");
+        const helpers = () => [...w.gBrowser.tabs].filter(t => t.linkedBrowser.currentURI.spec.includes("/pdf-helper.html"));""" + script})["value"]
+    finally: m.cmd("Marionette:SetContext", {"value": "content"})
+
+def user_tab(m, mcp, url, container=0):
+    """A tab the user opens, in a container or at an address the tools refuse to open."""
+    in_chrome(m, "w.gBrowser.addTab(arguments[0], {userContextId: arguments[1], triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()});", url, container)
+    time.sleep(1.5)
+    line = next(l for l in mcp.call("get-list-of-open-tabs")[1].splitlines() if url in l)
+    return int(re.search(r"\b(?:tab|id)\D{0,4}(\d+)", line, re.I).group(1))
+
+def container_steps(m, mcp, step, check, site):
+    """PDFs in container tabs: downloaded by a helper tab in that container, with its cookies (item 16)."""
+    read = functools.partial(step, "get-tab-web-content")
+    tabs = []
+    def boxed(path, container=2): tabs.append(user_tab(m, mcp, site + path, container)); return tabs[-1]
+    state = lambda: in_chrome(m, """return [w.gBrowser.selectedTab.linkedPanel, w.gBrowser.tabs.length, helpers().length,
+        SessionStore.getClosedTabDataForWindow(w).filter(t => JSON.stringify(t).includes("pdf-helper")).length];""")
+    boxed("login?grace")
+    mine, other, once, gone, away, slow = boxed("whoami?boxed"), boxed("whoami?other", 1), boxed("once?boxed"), boxed("gone?boxed"), boxed("to-localhost?boxed"), boxed("slow?boxed")
+    before = state()
+    txt = read(tabId=mine, contains="Statement of user=grace")
+    check("ada" not in txt, "container tab: its own sign-in, not the default one")
+    read(tabId=mine, pages="1", contains="Statement of user=grace")
+    check(SiteHandler.fetches.count((site.split("/")[2], "/pdf/whoami")) == 2, "container PDF kept open between reads")
+    read(tabId=other, contains="Statement of nobody")
+    txt = read(tabId=once, expect_ok=False, contains="did not give a PDF (text/html)")
+    check("SECRETPAGE" not in txt, "what came instead of the container's PDF is not shown")
+    read(tabId=gone, expect_ok=False, contains="answered 403")
+    read(tabId=away, expect_ok=False, contains="redirected to a site the user has not granted")
+    time.sleep(0.7)
+    after = state()
+    check(before == after and after[2:] == [0, 0], f"helper tabs gone, not in the recently closed list, same tab in front {before} {after}")
+    read(tabId=boxed("big?boxed"), pages="1", contains="Report opening", max_s=12)
+    n = in_chrome(m, """return Services.wm.getMostRecentWindow("navigator:browser").PlacesUtils.history.DBConnection ? (() => {
+        const q = w.PlacesUtils.history.DBConnection.createStatement("SELECT COUNT(*) FROM moz_places WHERE url LIKE '%pdf-helper%'");
+        try { q.executeStep(); return q.getInt64(0); } finally { q.finalize(); } })() : -1;""")
+    check(n == 0, f"helper page not in the browsing history ({n})")
+    # While the helper tab works, it is not in the tab list; and the user may close it.
+    second, got = Mcp(), {}
+    try:
+        for close in (False, True):
+            job = threading.Thread(target=lambda: got.__setitem__(close, second.call("get-tab-web-content", tabId=slow, pages="1")))
+            job.start(); time.sleep(1.2)
+            seen = in_chrome(m, "const h = helpers(); if (arguments[0]) h.forEach(t => w.gBrowser.removeTab(t)); return [h.length, h[0]?.userContextId, h[0]?.selected];", close)
+            listed = "pdf-helper" in mcp.call("get-list-of-open-tabs")[1]
+            job.join()
+            check(seen == [1, 2, False] and not listed, f"helper tab in the container, in the background, not listed {seen}")
+            if close: check(got[close][0] and "closed too early" in got[close][1], f"helper tab closed by the user: {got[close][1][:120]}")
+            else: check(not got[close][0] and "Report opening" in got[close][1], "slow container PDF read")
+            mcp.call("navigate-browser-tab", tabId=slow, url=site + "slow?again")  # forget the PDF read so far
+    finally:
+        second.p.stdin.close(); second.p.wait(10)
+    # Such a page that nobody waits for (restored with a session) closes itself.
+    in_chrome(m, """const base = WebExtensionPolicy.getByID("firefox-claude@local").getURL("pdf-helper.html");
+        w.gBrowser.addTab(base + "#stale", {triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()});""")
+    time.sleep(1.5)
+    check(state()[2] == 0, "a leftover helper page closes itself")
+    mcp.call("close-browser-tabs", tabIds=tabs)
+
 def pdf_steps(m, mcp, step, results):
     """PDFs in Firefox's viewer, with only some sites granted (item 15)."""
     read = functools.partial(step, "get-tab-web-content")
@@ -506,28 +578,14 @@ def pdf_steps(m, mcp, step, results):
     check("SECRETPAGE" not in txt, "what came instead of the PDF is not shown")
     read(tabId=tab("gone"), expect_ok=False, contains="answered 403")
     read(tabId=tab("huge"), expect_ok=False, contains="larger than 50 MB")
-    # The user's cookies come along (SameSite=Strict too); a container tab's are out of reach, and that is said.
+    # The user's cookies come along (SameSite=Strict too).
     tab("login?ada")
     read(tabId=tab("whoami"), contains="Statement of user=ada")
-    def user_tab(url, container=0):
-        """A tab the user opens, in a container or at an address the tools refuse to open."""
-        m.cmd("Marionette:SetContext", {"value": "chrome"})
-        try:
-            m.cmd("WebDriver:ExecuteScript", {"args": [url, container], "script": """
-                const w = Services.wm.getMostRecentWindow("navigator:browser");
-                w.gBrowser.addTab(arguments[0], {userContextId: arguments[1], triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()});"""})
-        finally:
-            m.cmd("Marionette:SetContext", {"value": "content"})
-        time.sleep(1.5)
-        line = next(l for l in mcp.call("get-list-of-open-tabs")[1].splitlines() if url in l)
-        tabs.append(int(re.search(r"\b(?:tab|id)\D{0,4}(\d+)", line, re.I).group(1)))
-        return tabs[-1]
-    boxed = user_tab(f"http://127.0.0.1:{HPORT}/pdf/whoami?boxed", container=2)
-    txt = read(tabId=boxed, contains="downloaded without cookies")
-    check("Statement of nobody" in txt and "ada" not in txt, "container tab: not the default cookies")
+    container_steps(m, mcp, step, check, f"http://127.0.0.1:{HPORT}/pdf/")
     local = os.path.join(S, "local.pdf")
     with open(local, "wb") as f: f.write(make_pdf(["On disk"]))
-    read(tabId=user_tab(pathlib.Path(local).as_uri()), expect_ok=False, contains="can be read from disk instead")
+    tabs.append(user_tab(m, mcp, pathlib.Path(local).as_uri()))
+    read(tabId=tabs[-1], expect_ok=False, contains="can be read from disk instead")
     read(tabId=tab("memory"), expect_ok=False, contains="made its content in memory")
     # Two sessions at once, on two PDFs: only one is kept open, and neither read may break the other.
     other, got = Mcp(), {}
@@ -545,21 +603,26 @@ def pdf_steps(m, mcp, step, results):
     key = re.search(r"frame (f\d+): closed", snap)
     read(tabId=framed, frame=key.group(1) if key else "f1", expect_ok=False, contains="open its own address in a tab")
     # A site without a grant: refused before anything is downloaded
+    asked = lambda: sum(h.startswith("localhost") for h, _ in SiteHandler.fetches)  # a redirect there does arrive (SECURITY-REVIEW)
+    n = asked()
     read(tabId=tab("report", "localhost"), expect_ok=False, contains=f"not granted access to http://localhost:{HPORT}")
-    check(not any(h.startswith("localhost") for h, _ in SiteHandler.fetches), "nothing downloaded from the ungranted site")
+    check(asked() == n, "nothing downloaded from the ungranted site")
     read(tabId=tab("to-localhost"), expect_ok=False, contains="redirected to a site the user has not granted")
     mcp.call("close-browser-tabs", tabIds=tabs)
 
-def pdf_steps_after_allow_all(mcp, step, results):
+def pdf_steps_after_allow_all(m, mcp, step, results):
     """With all sites granted (127.0.0.3 is on the deny list by now): redirects, and a screenshot of the viewer."""
     denied = open_pdf(mcp, "to-127.0.0.3")
     txt = step("get-tab-web-content", tabId=denied, expect_ok=False, contains="deny list")
     results.append(("Report opening" not in txt, "nothing of the deny-listed PDF"))
+    boxed = user_tab(m, mcp, f"http://127.0.0.1:{HPORT}/pdf/to-127.0.0.3?boxed", container=2)
+    txt = step("get-tab-web-content", tabId=boxed, expect_ok=False, contains="deny list")
+    results.append(("Report opening" not in txt, "nothing of the deny-listed PDF in a container"))
     direct = open_pdf(mcp, "to-127.0.0.2")
     step("get-tab-web-content", tabId=direct, contains="Report opening")
     step("capture-tab-screenshot", tabId=direct, contains="<image")
     step("evaluate-javascript", tabId=direct, code="return 1", expect_ok=False, contains="get-tab-web-content reads a PDF's text")
-    mcp.call("close-browser-tabs", tabIds=[denied, direct])
+    mcp.call("close-browser-tabs", tabIds=[denied, boxed, direct])
 
 def more_steps(mcp, step, results):
     """loadAll with clickMore (item 7): "Show more" buttons get clicked; links, submits and "Show less" do not."""
@@ -707,6 +770,27 @@ def main():
         step("get-page-snapshot", tabId=tab, expect_ok=False, contains="not granted access")
         ui_click("requestUrl=", "#grant-btn")
         snap = step("get-page-snapshot", tabId=tab, contains="textbox")
+        def last_steps():
+            if PART != "tools": dialog_steps(m, mcp, step, ui_click, results)
+            if PART == "dialogs": return
+            upload_steps(mcp, results)
+            prompt_steps(m, mcp, step, ui_click, results)
+            # Reload the add-on itself (item 11): it comes back with its settings, and tabs opened before still work.
+            step("reload-extension", contains="Settings kept", max_s=20)
+            step("extension-settings", contains="on   evaluate-javascript")
+            step("evaluate-javascript", tabId=tab, code="return 6*7", contains="42")
+            step("get-page-snapshot", tabId=tab, contains="textbox")
+            step("activate-browser-tab", tabId=tab)
+            step("capture-tab-screenshot", tabId=tab, contains="<image")
+            step("close-browser-tabs", tabIds=[tab])
+        if PART in ("pdf", "dialogs", "tools"):
+            if PART == "pdf": pdf_steps(m, mcp, step, results)
+            ui_click("options.html", "#allow-all-sites")
+            ui_set_deny("127.0.0.3")
+            ui_click("options.html", 'input[data-tool-id="evaluate-javascript"] + .slider')
+            if PART == "pdf": pdf_steps_after_allow_all(m, mcp, step, results)
+            else: last_steps()
+            raise PartDone
         refs = {}
         for line in snap.splitlines():
             if "] " in line and "[" in line:
@@ -782,7 +866,7 @@ def main():
         mcp.call("close-browser-tabs", tabIds=[ttab])
         ftab = frame_steps(m, mcp, step, ui_click, results)
         more_steps(mcp, step, results)
-        pdf_steps(m, mcp, step, results)
+        if PART == "all": pdf_steps(m, mcp, step, results)
         # options page: user allows all sites and switches on Run JavaScript (trusted clicks)
         ui_click("options.html", "#allow-all-sites")
         ui_click("options.html", 'input[data-tool-id="evaluate-javascript"] + .slider')
@@ -802,18 +886,10 @@ def main():
         step("extension-settings", toolId="no-such-tool", enabled=True, expect_ok=False, contains="No such tool switch")
         step("evaluate-javascript", tabId=tab, code="throw new Error('boom')", contains="boom")
         frame_steps_after_allow_all(m, mcp, step, ui_set_deny, ftab, results)
-        pdf_steps_after_allow_all(mcp, step, results)
-        dialog_steps(m, mcp, step, ui_click, results)
-        upload_steps(mcp, results)
-        prompt_steps(m, mcp, step, ui_click, results)
-        # Reload the add-on itself (item 11): it comes back with its settings, and tabs opened before still work.
-        step("reload-extension", contains="Settings kept", max_s=20)
-        step("extension-settings", contains="on   evaluate-javascript")
-        step("evaluate-javascript", tabId=tab, code="return 6*7", contains="42")
-        step("get-page-snapshot", tabId=tab, contains="textbox")
-        step("activate-browser-tab", tabId=tab)
-        step("capture-tab-screenshot", tabId=tab, contains="<image")
-        step("close-browser-tabs", tabIds=[tab])
+        if PART == "all": pdf_steps_after_allow_all(m, mcp, step, results)
+        if PART == "all": last_steps()
+    except PartDone:
+        pass
     except Exception:
         import traceback; traceback.print_exc()
         results.append((False, "test aborted"))

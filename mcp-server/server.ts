@@ -20,7 +20,7 @@ type ActionResult = BaseActionResult & { dialogs?: string };
 dayjs.extend(relativeTime);
 
 const bridge = new BrowserBridge();
-const mcpServer = new McpServer({ name: "firefox-claude", version: "2.1.0" });
+const mcpServer = new McpServer({ name: "firefox-claude", version: "2.2.0" });
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string): { content: Content[] } => ({ content: [{ type: "text", text: t }] });

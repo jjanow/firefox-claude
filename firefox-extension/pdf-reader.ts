@@ -4,7 +4,9 @@
 // Callers check access to the tab first; checkUrl repeats that check on the address the server finally answered
 // from, before any of the answer is read. Only the tab's own address is ever fetched, never one from the caller.
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
+import { HelperTabError, fetchInContainer } from "./container-fetch";
 import { withTimeout } from "./dialogs";
+import { answerOf, type Answer } from "./pdf-answer";
 
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 // Together these stay under the 45 s the MCP server waits for get-tab-content.
@@ -23,7 +25,6 @@ interface OpenPdf {
   tabId: number;
   tabUrl: string;
   finalUrl: string;
-  notes: string[];
   doc: PDFDocumentProxy;
   worker: Worker;
   pages: Map<number, string>;
@@ -90,59 +91,57 @@ export async function readPdf(tab: browser.tabs.Tab, pagesArg: unknown, checkUrl
 }
 
 async function load(tab: browser.tabs.Tab, checkUrl: (url: string) => Promise<void>): Promise<OpenPdf> {
-  // The background page has the cookies of normal (no container, not private) tabs only. A container tab's PDF is
-  // asked for without any cookies, so that it can never be some other account's document.
   if (tab.incognito) {
     throw new Error("This tab is in a private window. A PDF there can't be read: the add-on would have to download it again outside the private session.");
   }
-  const container = tab.cookieStoreId !== DEFAULT_COOKIE_STORE;
-  const hint = container
-    ? " The tab is in a container, whose sign-ins the add-on can't use, so it asked without cookies. Opening the PDF in a tab without a container may work."
-    : " It may need a form submission, be a one-time link, or the sign-in may have expired. capture-tab-screenshot shows what is on screen.";
   const tabUrl = tab.url!;
-  const { bytes, finalUrl } = await download(tabUrl, container, hint, checkUrl);
+  const { bytes, finalUrl } = await download(tab, checkUrl);
   const { doc, worker } = await openDocument(bytes);
   const now = await browser.tabs.get(tab.id!).catch(() => undefined);
   if (now?.url !== tabUrl) {
     worker.terminate();
     throw new Error("The tab went to another page (or was closed) while its PDF was being read. Try again.");
   }
-  const notes = container
-    ? ["the tab is in a container, so this copy was downloaded without cookies: it may differ from what the tab shows"]
-    : [];
-  return { tabId: tab.id!, tabUrl, finalUrl, notes, doc, worker, pages: new Map(), users: 0 };
+  return { tabId: tab.id!, tabUrl, finalUrl, doc, worker, pages: new Map(), users: 0 };
 }
 
-async function download(url: string, anonymous: boolean, hint: string, checkUrl: (url: string) => Promise<void>) {
+const HINT = " It may need a form submission, be a one-time link, or the sign-in may have expired. capture-tab-screenshot shows what is on screen.";
+
+// Asks with the cookies the tab itself has: the background page's own are those of tabs without a container.
+async function request(tab: browser.tabs.Tab, signal: AbortSignal): Promise<Answer> {
+  if (tab.cookieStoreId !== DEFAULT_COOKIE_STORE) return fetchInContainer(tab, tab.url!, signal);
+  return answerOf(await fetch(tab.url!, { credentials: "include", cache: "no-store", signal }));
+}
+
+async function download(tab: browser.tabs.Tab, checkUrl: (url: string) => Promise<void>) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
   try {
-    let res: Response;
+    let res: Answer;
     try {
-      res = await fetch(url, { credentials: anonymous ? "omit" : "include", cache: "no-store", signal: abort.signal });
+      res = await request(tab, abort.signal);
     } catch (e) {
-      if (abort.signal.aborted) throw e;
+      if (abort.signal.aborted || e instanceof HelperTabError) throw e;
       // Firefox itself refuses a redirect to a site without a grant, and does not say where it led.
-      throw new Error(`Downloading this tab's PDF again failed: a network error, or the server redirected to a site the user has not granted.${hint}`);
+      throw new Error(`Downloading this tab's PDF again failed: a network error, or the server redirected to a site the user has not granted.${HINT}`);
     }
     await checkUrl(res.url);
-    if (!res.ok) throw new Error(`The server answered ${res.status} when asked for this tab's PDF again.${hint}`);
+    if (!res.ok) throw new Error(`The server answered ${res.status} when asked for this tab's PDF again.${HINT}`);
     const tooBig = () => new Error(`The PDF is larger than ${MAX_PDF_BYTES / 1024 / 1024} MB, the most the add-on reads.`);
-    if (Number(res.headers.get("content-length")) > MAX_PDF_BYTES) throw tooBig();
+    if (res.length > MAX_PDF_BYTES) throw tooBig();
     // The signature, not the content type or the name, says what it is. It may follow a little junk.
     const notPdf = () => {
-      const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().slice(0, 60) || "no content type";
+      const type = res.type.split(";")[0].trim().slice(0, 60) || "no content type";
       return new Error(
-        `Firefox does not let extensions read this tab, and asking the server for its address again did not give a PDF (${type}).${hint}`
+        `Firefox does not let extensions read this tab, and asking the server for its address again did not give a PDF (${type}).${HINT}`
       );
     };
     let head = "";
     const chunks: Uint8Array[] = [];
     let size = 0;
-    const reader = res.body!.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      const value = await res.read();
+      if (!value) break;
       size += value.length;
       if (size > MAX_PDF_BYTES) throw tooBig();
       chunks.push(value);
@@ -164,7 +163,7 @@ async function download(url: string, anonymous: boolean, hint: string, checkUrl:
     throw e;
   } finally {
     clearTimeout(timer);
-    abort.abort(); // stops a body that was refused half-way
+    abort.abort(); // stops a body that was refused half-way, and closes the helper tab of a container
   }
 }
 
@@ -226,7 +225,7 @@ async function extract(pdf: OpenPdf, range: { first: number; last?: number } | u
         "capture-tab-screenshot shows what is on screen."
     );
   }
-  const notes = [`PDF, ${total} page${total === 1 ? "" : "s"} in total; this is ${span}`, ...pdf.notes];
+  const notes = [`PDF, ${total} page${total === 1 ? "" : "s"} in total; this is ${span}`];
   if (last < wanted) notes.push(`stopped at page ${last} to save time: go on with pages "${last + 1}-"`);
   return { text: parts.join("\n\n"), note: notes.join("; ") };
 }
