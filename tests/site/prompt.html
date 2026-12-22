@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FC Prompt</title>
+<body style="min-height: 90vh">
+<h1>Sign in</h1>
+<div id="out">not pressed</div>
+<script>
+  // Prompts a page makes up itself.
+  const kind = new URLSearchParams(location.search).get("prompt") || "";
+  const path = "/inline/universal-sign-on/universal-sign-on.html?tabId=" + new URLSearchParams(location.search).get("tab") + "&position=top";
+  const sources = {
+    "page-http": location.origin + "/page2.html",
+    "page-made-up": "moz-extension://01234567-89ab-cdef-0123-456789abcdef" + path,
+    "page-open": "moz-extension://01234567-89ab-cdef-0123-456789abcdef" + path,
+  };
+  if (sources[kind]) {
+    const host = document.createElement("com-1password-uso");
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "position: fixed; top: 0; left: 50%; transform: translate(-50%, 0%); width: 420px; height: 112px; border: 0";
+    frame.src = sources[kind];
+    host.attachShadow({ mode: kind === "page-open" ? "open" : "closed" }).appendChild(frame);
+    document.body.appendChild(host);
+  }
+  function cover() {
+    const d = document.createElement("dialog");
+    d.textContent = "in the way";
+    d.style.cssText = "position: fixed; top: 0; margin: 0 auto; width: 500px; height: 150px";
+    d.onclick = () => (document.getElementById("out").textContent = "page got the click");
+    document.body.appendChild(d);
+    d.showModal();
+  }
+  if (kind === "covered") setTimeout(cover, 200);
+</script>

@@ -9,8 +9,9 @@ export const IS_WINDOWS = process.platform === "win32";
 // parents and may not share an environment.
 //
 // Linux/macOS: a unix socket in a 0700 directory (sun_path is limited to ~104 bytes).
-// Windows: a named pipe per user. Default pipe ACLs give full access only to the creator,
-// SYSTEM and Administrators.
+// Windows: a named pipe per user. The default pipe ACL gives full access only to the creator, SYSTEM and
+// Administrators. Everyone else may open it for reading only: they can't send a request, and answers go only
+// to the client that asked, so there is nothing for them to read.
 export function socketPath(): string {
   if (process.env.FIREFOX_CLAUDE_SOCKET) return process.env.FIREFOX_CLAUDE_SOCKET;
   if (IS_WINDOWS) {

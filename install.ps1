@@ -31,16 +31,18 @@ Invoke-Checked "$Repo\firefox-extension" @("npm", "run", "--silent", "build")
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 Set-Content -Path $Launcher -Encoding ASCII -Value @(
   "@echo off",
-  "`"$Node`" `"$Repo\mcp-server\dist\native-host.js`" %*"
+  "`"$Node`" `"%~dp0..\dist\native-host.js`" %*"   # relative to the .bat, so a non-ASCII user name can't break it
 )
 
-@{
+# Written without a byte order mark: Windows PowerShell 5.1's "-Encoding UTF8" adds one.
+$ManifestJson = @{
   name = $HostName
   description = "Firefox Claude bridge"
   path = $Launcher
   type = "stdio"
   allowed_extensions = @($ExtId)
-} | ConvertTo-Json | Set-Content -Path $Manifest -Encoding UTF8
+} | ConvertTo-Json
+[System.IO.File]::WriteAllText($Manifest, $ManifestJson, (New-Object System.Text.UTF8Encoding($false)))
 
 $Key = "HKCU:\Software\Mozilla\NativeMessagingHosts\$HostName"
 New-Item -Path $Key -Force | Out-Null
@@ -51,8 +53,13 @@ $ServerJs = Join-Path $Repo "mcp-server\dist\server.js"
 if ($env:SKIP_CLAUDE -eq "1") {
   Write-Host "Skipping Claude Code registration (SKIP_CLAUDE=1)."
 } elseif (Get-Command claude -ErrorAction SilentlyContinue) {
-  & claude mcp remove --scope user firefox-claude 2>$null | Out-Null   # only our own entry
+  # Only our own entry. It may not exist yet; Windows PowerShell 5.1 turns a native command's redirected stderr
+  # into an error, which "Stop" would make fatal.
+  $ErrorActionPreference = "Continue"
+  & claude mcp remove --scope user firefox-claude 2>&1 | Out-Null
+  $ErrorActionPreference = "Stop"
   & claude mcp add --scope user firefox-claude -- $Node $ServerJs
+  if ($LASTEXITCODE -ne 0) { throw "claude mcp add failed" }
   Write-Host "Claude Code MCP server 'firefox-claude' registered (user scope). Restart Claude Code sessions."
 } else {
   Write-Host "claude CLI not found; register manually: claude mcp add --scope user firefox-claude -- `"$Node`" `"$ServerJs`""

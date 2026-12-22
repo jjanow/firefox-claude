@@ -5,7 +5,7 @@
 // Events it dispatches are script-generated (isTrusted = false). Most sites accept them; a few
 // sensitive widgets deliberately ignore them.
 
-export {};
+import { promptCommand } from "./prompt-driver";
 
 interface DriverRequest {
   fc: string;
@@ -978,6 +978,8 @@ async function handle(msg: DriverRequest): Promise<unknown> {
       return { detail: await loadAll(a) };
     case "upload-file":
       return { detail: uploadFiles(resolveTarget(a), a.files) };
+    case "password-prompt":
+      return promptCommand(String(a.phase), Number(a.tabId));
     case "ping":
       return { pong: true };
   }

@@ -32,6 +32,8 @@ import {
   watchDialog,
   withTimeout,
 } from "./dialogs";
+import { parsePages, readPdf } from "./pdf-reader";
+import { type Driver, PromptPress } from "./prompt-press";
 import { describeUpload, discardFiles, stageChunk, takeFiles } from "./uploads";
 
 const TAB_PAINT_DELAY_MS = 250;
@@ -54,7 +56,7 @@ const INSTANCE = { id: crypto.randomUUID(), startedAt: Date.now() };
 type Args = Record<string, any>;
 
 // Commands that act on page content. They need the user to have granted the tab's origin.
-const PAGE_COMMANDS = new Set(["get-tab-content", "snapshot", "click", "type", "press-key", "select", "set-checked", "hover", "scroll", "wait-for", "evaluate", "upload-file"]);
+const PAGE_COMMANDS = new Set(["get-tab-content", "snapshot", "click", "type", "press-key", "select", "set-checked", "hover", "scroll", "wait-for", "evaluate", "upload-file", "press-password-prompt"]);
 const DRIVER_COMMANDS = new Set(["snapshot", "click", "type", "press-key", "select", "set-checked", "hover", "scroll", "wait-for"]);
 // Actions after which the page may navigate or re-render; wait briefly and report the new URL.
 const SETTLING_COMMANDS = new Set(["click", "type", "press-key", "select", "set-checked", "upload-file"]);
@@ -90,6 +92,8 @@ type FrameInfo = browser.webNavigation._GetAllFramesReturnDetails;
 type FrameProblem = "deny" | "grant" | "scheme" | "gone";
 
 export class MessageHandler {
+  private promptPress = new PromptPress();
+
   async handle(req: BridgeRequest): Promise<unknown> {
     if (req.cmd !== "upload-file") return this.dispatch(req);
     try {
@@ -112,8 +116,11 @@ export class MessageHandler {
     }
     // File data for upload-file, sent ahead in pieces; the upload-file command itself is checked and logged.
     if (req.cmd === "upload-chunk") return stageChunk(args);
-    // extension-info is polled while the add-on reloads; it reads no page and is not logged.
-    const audited = req.cmd === "extension-info" ? Promise.resolve() : this.audit(req.cmd, args).catch(() => {});
+    // Always possible once a press has started, whatever the page did since: it cleans up and logs the outcome.
+    if (req.cmd === "press-password-prompt" && args.phase === "end") return this.promptPress.end(args, this.promptDriver);
+    // extension-info is polled while the add-on reloads; it reads no page and is not logged. Of a prompt press, the
+    // start and the outcome are logged, not the steps between.
+    const audited = req.cmd === "extension-info" || (req.cmd === "press-password-prompt" && args.phase !== "start") ? Promise.resolve() : this.audit(req.cmd, args).catch(() => {});
 
     if (req.cmd === "handle-dialog") return this.handleDialog(args);
 
@@ -122,7 +129,12 @@ export class MessageHandler {
       await this.checkPageAccess(tab);
       await this.dialogGate(tab);
       await this.prepareTab(tab.id!);
-      return this.withDialogAnswer(tab, req.cmd, args, () => this.pageCommand(req.cmd, tab, args));
+      return this.withDialogAnswer(tab, req.cmd, args, () =>
+        this.pageCommand(req.cmd, tab, args).catch((e) => {
+          if (!isClosedToAddons(e)) throw e;
+          return this.viewerCommand(req.cmd, tab.id!, args);
+        })
+      );
     }
 
     switch (req.cmd) {
@@ -196,17 +208,51 @@ export class MessageHandler {
     if (DRIVER_COMMANDS.has(cmd)) return this.frameDriver(tab, cmd, args);
     if (cmd === "get-tab-content") {
       const { frameId } = await this.targetFrame(tab, { frame: args.frame });
-      return this.getTabContent(tab, args.offset, frameId);
+      const content = await this.getTabContent(tab, args.offset, frameId);
+      if (parsePages(args.pages)) throw new Error("This tab is not a PDF, so it has no pages to pick from. Use offset to read further.");
+      return content;
     }
     if (cmd === "evaluate") {
       const { frameId } = await this.targetFrame(tab, { frame: args.frame });
       return this.evaluate(tab, String(args.code), frameId);
     }
+    if (cmd === "press-password-prompt") return this.promptPress.step(tab, args, this.promptDriver);
     if (cmd === "upload-file") {
       const t = await this.targetFrame(tab, { ref: args.ref, selector: args.selector, frame: args.frame });
       return this.driver(tab, cmd, { ...t.args, files: takeFiles(args.files) }, t.frameId);
     }
     throw new Error(`Unhandled command '${cmd}'`);
+  }
+
+  // A command failed because the tab (or the frame it targets) shows one of Firefox's own viewers, on a granted site.
+  // A PDF's text can still be had; nothing else works there.
+  private async viewerCommand(cmd: string, tabId: number, args: Args): Promise<TabContent> {
+    const tab = await browser.tabs.get(tabId);
+    await this.checkPageAccess(tab); // it may have navigated since the first check
+    const frame = /^f\d+$/.test(String(args.frame ?? "").trim()) || /^\[?f\d+\./.test(String(args.ref ?? "").trim());
+    if (frame) {
+      throw new Error(
+        "That frame shows a page Firefox does not let extensions into, most likely its PDF viewer. To read a PDF " +
+          "that is inside a page, open its own address in a tab (open-browser-tab) and use get-tab-web-content there."
+      );
+    }
+    if (cmd !== "get-tab-content") {
+      throw new Error(
+        `Tab ${tabId} shows a page Firefox does not let extensions into, most likely its PDF viewer, so this tool can't ` +
+          "work there. get-tab-web-content reads a PDF's text; capture-tab-screenshot shows what is on screen."
+      );
+    }
+    const pdf = await readPdf(tab, args.pages, (url) => this.checkUrlAccess(url));
+    const start = Math.max(0, Number(args.offset) || 0);
+    const fullText = pdf.text.substring(start, start + MAX_CONTENT_LENGTH);
+    return {
+      tabId,
+      fullText,
+      isTruncated: pdf.text.length > start + fullText.length,
+      totalLength: pdf.text.length,
+      links: [],
+      note: pdf.note,
+    };
   }
 
   // ---------- settings (the user allowed Claude to change its own tool switches) ----------
@@ -468,7 +514,10 @@ export class MessageHandler {
   // ---------- page access ----------
 
   private async checkPageAccess(tab: browser.tabs.Tab) {
-    const url = tab.url ?? "";
+    await this.checkUrlAccess(tab.url ?? "");
+  }
+
+  private async checkUrlAccess(url: string) {
     if (await isDomainInDenyList(url)) throw new Error("This tab's site is on the deny list in the extension options");
     let u: URL;
     try {
@@ -477,7 +526,13 @@ export class MessageHandler {
       throw new Error("This tab has no readable URL");
     }
     if (u.protocol !== "https:" && u.protocol !== "http:") {
-      throw new Error(`Firefox does not let extensions script ${u.protocol} pages`);
+      const why =
+        u.protocol === "file:"
+          ? ". A PDF or other file on this computer can be read from disk instead"
+          : u.protocol === "blob:"
+            ? ". The page that opened this tab made its content in memory; look there for a download link or the original"
+            : "";
+      throw new Error(`Firefox does not let extensions script ${u.protocol} pages${why}`);
     }
     if (u.hostname === "addons.mozilla.org" || u.hostname === "accounts.firefox.com") {
       throw new Error("Firefox blocks extensions from scripting Mozilla's add-on and account pages");
@@ -593,7 +648,12 @@ export class MessageHandler {
         res = n === 0 ? await call : await withTimeout(call, Math.max(500, Math.min(FRAME_TIMEOUT_MS, framesDeadline - Date.now())));
       } catch (e) {
         if (n === 0) throw e;
-        notes.set(frameId, `(frame ${key}: did not answer)`);
+        notes.set(
+          frameId,
+          isClosedToAddons(e)
+            ? `(frame ${key}: closed to extensions, most likely a PDF; to read it, open <${url}> in its own tab)`
+            : `(frame ${key}: did not answer)`
+        );
         continue;
       }
       if (res?.__error) {
@@ -638,6 +698,12 @@ export class MessageHandler {
     await this.ensureDriver(tab.id!, frameId);
     return browser.tabs.sendMessage(tab.id!, { fc: cmd, args }, { frameId });
   }
+
+  private promptDriver: Driver = async (tab, args) => {
+    const res = await this.send(tab, 0, "password-prompt", args);
+    if (res?.__error) throw new Error(res.__error);
+    return res;
+  };
 
   private async driver(tab: browser.tabs.Tab, cmd: string, args: Args, frameId = 0): Promise<unknown> {
     const tabId = tab.id!;
@@ -827,6 +893,12 @@ function notResponding(tabId: number): Error {
   );
 }
 
+
+// Firefox's answer when an add-on wants into a page that is never open to add-ons, whatever sites are granted: its
+// PDF viewer (which keeps the PDF's own address), its JSON viewer, an error page.
+function isClosedToAddons(e: unknown): boolean {
+  return e instanceof Error && /^Missing host permission for the tab/i.test(e.message);
+}
 
 async function isGranted(u: URL): Promise<boolean> {
   // Match patterns cannot carry a port, so a grant covers every port on that host.

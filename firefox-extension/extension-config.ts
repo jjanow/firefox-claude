@@ -22,6 +22,7 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
   { id: "upload-file", name: "Upload files", description: "Put local files into file inputs on pages (granted sites only). The MCP server reads them, only from allowed folders: by default your home folder, without hidden folders such as ~/.ssh", defaultEnabled: true },
   { id: "capture-tab-screenshot", name: "Screenshots", description: "Capture tabs (after you click the toolbar button on the tab, or on any page if all sites are granted)", defaultEnabled: true },
   { id: "evaluate-javascript", name: "Run JavaScript", description: "Run arbitrary scripts in pages. Powerful: can do anything the page can. Off by default.", defaultEnabled: false },
+  { id: "press-password-prompt", name: "Press the password manager's sign-in prompt", description: "Let Claude click your password manager's own sign-in prompt on a page (granted sites only), as you would. It moves the real mouse pointer and brings the window to the front. Claude never sees the login. Linux with KDE Plasma only. Off by default.", defaultEnabled: false },
   { id: "reload-extension", name: "Reload the add-on", description: "Reload this add-on from its folder, so Claude can pick up a version it rebuilt (also closes this options page)", defaultEnabled: true },
   { id: "change-settings", name: "Change settings", description: "Let Claude switch the tools above on and off itself (not this switch, site access or the deny list). Every change is in the activity log. Turn this off to keep those switches yours alone.", defaultEnabled: true },
 ];
@@ -52,6 +53,7 @@ export const COMMAND_TO_TOOL_ID: Record<string, string> = {
   "handle-dialog": "interact-with-page",
   "upload-file": "upload-file",
   "upload-chunk": "upload-file",
+  "press-password-prompt": "press-password-prompt",
   "get-tool-settings": "change-settings",
   "set-tool-enabled": "change-settings",
   "extension-info": "reload-extension",

@@ -46,6 +46,8 @@ export interface TabContent {
   isTruncated: boolean;
   totalLength: number;
   links: { url: string; text: string }[];
+  // Something to tell about how it was read (a PDF's page count and range)
+  note?: string;
 }
 
 export interface Screenshot {

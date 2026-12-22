@@ -1,9 +1,10 @@
 {
   "name": "firefox-extension",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "scripts": {
-    "build": "esbuild background.ts --bundle --outfile=dist/background.js && esbuild options.ts --bundle --outfile=dist/options.js && esbuild driver.ts --bundle --outfile=dist/driver.js && esbuild dialog-hook.ts --bundle --outfile=dist/dialog-hook.js && esbuild dialog-main.ts --bundle --outfile=dist/dialog-main.js",
+    "build": "esbuild background.ts --bundle --outfile=dist/background.js && esbuild options.ts --bundle --outfile=dist/options.js && esbuild driver.ts --bundle --outfile=dist/driver.js && esbuild dialog-hook.ts --bundle --outfile=dist/dialog-hook.js && esbuild dialog-main.ts --bundle --outfile=dist/dialog-main.js && npm run build:pdf",
+    "build:pdf": "esbuild node_modules/pdfjs-dist/legacy/build/pdf.min.mjs --minify --format=esm --target=firefox128 --outfile=dist/pdf.js && esbuild node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs --minify --format=esm --target=firefox128 --outfile=dist/pdf.worker.js && node -e \"require('fs').cpSync('node_modules/pdfjs-dist/cmaps','dist/cmaps',{recursive:true})\"",
     "typecheck": "tsc --noEmit -p ."
   },
   "license": "MIT",
@@ -11,6 +12,7 @@
     "@browser-control-mcp/common": "../common",
     "@types/firefox-webext-browser": "^143.0.1",
     "esbuild": "^0.28.2",
+    "pdfjs-dist": "^6.5.438",
     "typescript": "^5.8.2"
   }
 }

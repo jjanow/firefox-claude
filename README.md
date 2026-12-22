@@ -6,7 +6,7 @@ and clicking, typing, keys, select, scroll, wait and screenshots.
 A personal, hardened fork of [eyalzh/browser-control-mcp](https://github.com/eyalzh/browser-control-mcp) (MIT), the
 code behind the "Firefox Control" connector. See [SECURITY-REVIEW.md](SECURITY-REVIEW.md) for what changed and why.
 
-A personal project, shared as is: tested on Linux, no support promised. Not affiliated with Mozilla or
+A personal project, shared as is: tested on Linux and Windows, no support promised. Not affiliated with Mozilla or
 Anthropic.
 
 ## How it fits together
@@ -41,7 +41,8 @@ The script:
 3. Adds the user-scope MCP server `firefox-claude` to Claude Code, replacing only an earlier entry of that name.
    Set `SKIP_CLAUDE=1` to skip this step.
 
-The Windows path is written to work but hasn't been tested on Windows yet.
+The Windows path is tested on Windows Server 2025 with Firefox 162 (installer under Windows PowerShell 5.1 and
+PowerShell 7, then the whole end-to-end test over the named pipe).
 
 Then load the extension in Firefox:
 
@@ -73,6 +74,9 @@ Restart Claude Code after installing. Typical flow:
   they are; with a `selector`, or for `get-tab-web-content`, `evaluate-javascript` and `wait-for`, pass
   `frame: "f1"`. Each frame needs its own site granted and off the deny list: frames on other sites are named but
   not read, and acting on one asks you for that site.
+- PDFs open in Firefox's viewer: `get-tab-web-content` returns the text with `[Page 3 of 12]` markers and the page
+  count. Read a long one in parts with `pages: "3-7"` (or `"3-"`), or with `offset`. The other page tools don't work
+  there; `capture-tab-screenshot` does. See [PDFs](#pdfs) for what can't be read.
 - `get-page-snapshot` with `ref` or `selector` lists only what is inside that element. Native `<select>`s a page
   hides behind a custom dropdown are marked "(visually hidden)" and left out of `viewportOnly` lists.
 - Every tool refuses an argument it does not take, so a misspelt option is an error rather than ignored.
@@ -106,6 +110,21 @@ screenshots don't show them, and the page's scripts are paused until someone ans
 It does not see dialogs on pages that loaded before their site was granted (until Claude next acts on the tab), or
 `alert()` called from a script the page built in a fresh iframe before the hook ran there.
 
+### PDFs
+
+Firefox keeps add-ons out of its PDF viewer, so the add-on downloads the tab's address again, with your cookies, and
+extracts the text itself with a bundled [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0). The site needs your
+grant like any page. The PDF stays in memory until the tab moves on or closes, or 3 minutes after the last read. What
+can't be read, each with an error that says why:
+
+- Scanned PDFs without text, PDFs that need a password, and PDFs over 50 MB.
+- Addresses that don't give the PDF a second time: results of a form, one-time links, an expired sign-in.
+- `file:` and `blob:` tabs, and private windows.
+- PDFs inside a page (iframes): open the PDF's own address in a tab.
+
+A tab in a container has its own sign-ins, which the add-on can't use: it asks without any cookies, so a public PDF
+works (the result says how it was downloaded) and one behind a sign-in gives an error.
+
 ### Uploading files
 
 `upload-file` puts local files into an `<input type="file">` (snapshot role `file-input`), as if the user had picked
@@ -119,13 +138,30 @@ entry in Claude Code's MCP config):
 - `FIREFOX_CLAUDE_UPLOAD_ROOTS`: the folders files may come from, separated by `:` (`;` on Windows). Default: your
   home folder. Below a root, no part of the path may start with `.`, so `~/.ssh`, `~/.config`, `~/.mozilla`,
   `~/.claude` and dot files like `~/.netrc` are refused. Symlinks are resolved first, so a link to such a file is
-  refused too. To allow something inside a dot-directory, list that folder itself as a root.
+  refused too. On Windows, anything inside `AppData` is refused as well.
+  To allow something inside a dot-directory, list that folder itself as a root.
 - `FIREFOX_CLAUDE_UPLOAD_MAX_BYTES`: the total size of the files in one call. Default 10 MB (10485760). The
   extension holds at most 64 MB of pending upload data, whatever this says.
 
 Files travel to the extension in pieces of 576 KB (a native message to Firefox can be at most 1 MB), and the
 extension puts them together before handing them to the page. The audit log lists the file names and sizes. The tool
 has its own switch on the options page ("Upload files").
+
+### Your password manager's sign-in prompt
+
+Some password managers show a "Sign in" pill at the top or bottom of a page. It belongs to another add-on, so
+snapshots don't list it and `click-element` can't reach it. `click-password-manager-prompt` (`{tabId}`) presses it for
+you, with a real mouse click. It supports one prompt (the element `com-1password-uso`), on Linux with KDE Plasma 6 on
+Wayland; anywhere else it refuses. It needs `python3` and an account that may write to `/dev/uinput`
+(which also lets any other program of yours press keys and move the mouse; don't open it up just for this).
+
+It is **off by default**: turn on "Press the password manager's sign-in prompt" on the options page. A press brings the
+tab and window to the front, briefly marks the window title, and moves your mouse pointer. If anything is not as
+expected (another window or a permission panel in front, the prompt moved, you moved the mouse), it presses nothing
+and says why. It presses what is there: with several logins the first one, and while the password manager is locked
+the pill asks you to unlock it. Claude sees neither the login nor which one it was.
+
+`FIREFOX_CLAUDE_PROMPT_DRY_RUN=1` in the MCP server's environment does everything except the press: a good first try.
 
 `evaluate-javascript` code runs in the extension's content-script world: it shares the DOM, but the page's own
 functions and variables (say a `SubmitGuide()` that a `javascript:` link calls) are only reachable as
@@ -149,10 +185,16 @@ the test profile too, and the test uses that copy; run from another checkout (a 
 that copy from its own profile and loads its checkout's add-on instead. WebDriver accepts "Leave page?" prompts by itself, so the
 "Stay on page" path is not covered. `KEEP_TMP=1` keeps the test's temporary profile and logs.
 
+`python3 -I tests/press_kwin.py [SCALE]` tests `click-password-manager-prompt` with real clicks in a virtual KDE
+desktop of its own (needs `kwin_wayland`); in the end-to-end test a stand-in plays the desktop. Neither uses your mouse.
+
 ## Layout
 
 - `common/`: wire types shared by both sides
 - `mcp-server/`: `server.ts` (MCP tools), `browser-bridge.ts` (socket client), `native-host.ts` (Firefox-side relay),
-  `upload.ts` (path checks and chunking for upload-file)
+  `upload.ts` (path checks and chunking for upload-file), `press-prompt.ts` + `press-prompt.py` (the desktop side of
+  click-password-manager-prompt)
 - `firefox-extension/`: `background.ts`, `native-client.ts`, `message-handler.ts` (commands and permission checks),
-  `driver.ts` (in-page actions), `uploads.ts` (upload staging), `dialogs.ts` + `dialog-hook.ts` + `dialog-main.ts` (JavaScript dialogs), options page
+  `driver.ts` (in-page actions), `uploads.ts` (upload staging), `prompt-press.ts` + `prompt-driver.ts` (finding and watching the
+  password manager's prompt), `pdf-reader.ts` (text of PDF tabs),
+  `dialogs.ts` + `dialog-hook.ts` + `dialog-main.ts` (JavaScript dialogs), options page

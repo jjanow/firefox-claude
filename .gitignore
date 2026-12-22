@@ -60,6 +60,9 @@ web-ext-artifacts/
 mcp-server/bin/
 web-ext-artifacts/
 
+# Python bytecode
+__pycache__/
+
 # Agent files stay local
 AGENTS.md
 CLAUDE.md

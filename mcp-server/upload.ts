@@ -6,7 +6,8 @@
 //   FIREFOX_CLAUDE_UPLOAD_ROOTS     directories files may come from, separated by ":" (";" on Windows).
 //                                   Default: the user's home directory.
 //   FIREFOX_CLAUDE_UPLOAD_MAX_BYTES total size of the files in one call. Default 10 MB.
-// Below a root, no path component may start with "." (~/.ssh, ~/.config, ~/.bash_history, ...).
+// Below a root, no path component may start with "." (~/.ssh, ~/.config, ~/.bash_history, ...). On Windows, AppData
+// (browser profiles, tokens) is refused the same way.
 
 import * as crypto from "crypto";
 import * as fs from "fs";
@@ -47,6 +48,17 @@ export function maxBytes(): number {
   return Number.isFinite(v) && v > 0 ? Math.floor(v) : DEFAULT_MAX_BYTES;
 }
 
+const IS_WINDOWS = process.platform === "win32";
+
+// On Windows the native variant also expands 8.3 short names (APPDAT~1) and fixes the case, which the checks need.
+function realPath(p: string): string {
+  return IS_WINDOWS ? fs.realpathSync.native(p) : fs.realpathSync(p);
+}
+
+function isPrivateComponent(c: string): boolean {
+  return c.startsWith(".") || (IS_WINDOWS && c.toLowerCase() === "appdata");
+}
+
 function allowedRoots(): string[] {
   const env = process.env.FIREFOX_CLAUDE_UPLOAD_ROOTS;
   const listed = env ? env.split(path.delimiter).map((s) => s.trim()).filter(Boolean) : [os.homedir()];
@@ -54,7 +66,7 @@ function allowedRoots(): string[] {
   for (const r of listed) {
     if (!path.isAbsolute(r)) continue; // a relative root would depend on the server's working directory
     try {
-      roots.push(fs.realpathSync(r));
+      roots.push(realPath(r));
     } catch {
       /* a root that does not exist allows nothing */
     }
@@ -67,7 +79,7 @@ export function checkPath(p: string): string {
   if (!path.isAbsolute(p)) throw new Error(`Upload path must be absolute: ${p}`);
   let real: string;
   try {
-    real = fs.realpathSync(p);
+    real = realPath(p);
   } catch {
     throw new Error(`No such file: ${p}`);
   }
@@ -75,9 +87,10 @@ export function checkPath(p: string): string {
   for (const root of roots) {
     const rel = path.relative(root, real);
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
-    if (rel.split(path.sep).some((c) => c.startsWith("."))) {
+    if (rel.split(path.sep).some(isPrivateComponent)) {
       throw new Error(
-        `Refused: ${p} is inside a hidden (dot) directory or is a dot file. Uploads from ~/.ssh, ~/.config and the like are not allowed.`
+        `Refused: ${p} is inside a hidden (dot) directory or is a dot file` +
+          `${IS_WINDOWS ? ", or is inside AppData" : ""}. Uploads from ~/.ssh, ~/.config and the like are not allowed.`
       );
     }
     return real;

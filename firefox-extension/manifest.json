@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Firefox Claude",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Lets your local Claude Code sessions read and drive this browser through a native messaging bridge.",
   "browser_specific_settings": {
     "gecko": {

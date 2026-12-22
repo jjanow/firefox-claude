@@ -11,6 +11,7 @@ import type {
   TabContent,
 } from "@browser-control-mcp/common";
 import { BrowserBridge } from "./browser-bridge";
+import { pressPrompt } from "./press-prompt";
 import { loadFiles, stageFiles } from "./upload";
 
 // Results of tab actions may also list dialogs (alert, confirm, prompt) the page raised and the extension answered.
@@ -19,7 +20,7 @@ type ActionResult = BaseActionResult & { dialogs?: string };
 dayjs.extend(relativeTime);
 
 const bridge = new BrowserBridge();
-const mcpServer = new McpServer({ name: "firefox-claude", version: "2.0.0" });
+const mcpServer = new McpServer({ name: "firefox-claude", version: "2.1.0" });
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string): { content: Content[] } => ({ content: [{ type: "text", text: t }] });
@@ -231,21 +232,36 @@ const loadAllArgs = {
     ),
 };
 
+const PDF_READ_TIMEOUT_MS = 45_000;
+
 tool(
   "get-tab-web-content",
   'Get the visible text and links of a page. Use "offset" to read further when the first call was truncated. ' +
     "Pages that load more as you scroll (profiles, feeds, long lists) show only what has rendered; pass loadAll " +
-    "to scroll everything in first.",
-  { tabId: tabIdArg, offset: z.number().int().min(0).default(0), frame: frameArg, ...loadAllArgs },
+    "to scroll everything in first. Also reads a PDF open in Firefox's viewer: the text comes with [Page 3 of 12] " +
+    "markers and the page count; read a long one in parts with pages, or with offset.",
+  {
+    tabId: tabIdArg,
+    offset: z.number().int().min(0).default(0),
+    pages: z
+      .string()
+      .regex(/^\s*\d+\s*(-\s*\d*)?\s*$/, 'Give a page or a range, like "3", "3-7" or "3-"')
+      .optional()
+      .describe('PDF tabs only: the pages to read, like "3", "3-7" or "3-" (to the end). offset then counts within them.'),
+    frame: frameArg,
+    ...loadAllArgs,
+  },
   { readOnlyHint: true },
-  async ({ tabId, offset, frame, loadAll, loadTimeoutMs, clickMore }) => {
+  async ({ tabId, offset, pages, frame, loadAll, loadTimeoutMs, clickMore }) => {
     const c = await bridge.call<TabContent & { dialogs?: string; loadNote?: string }>(
       "get-tab-content",
-      { tabId, offset, frame, loadAll, loadTimeoutMs, clickMore },
-      loadAll ? loadTimeoutMs + 15_000 : undefined
+      { tabId, offset, pages, frame, loadAll, loadTimeoutMs, clickMore },
+      // A PDF is downloaded and parsed first, which can take most of this (limits in the extension's pdf-reader.ts).
+      PDF_READ_TIMEOUT_MS + (loadAll ? loadTimeoutMs : 0)
     );
     const parts: string[] = [UNTRUSTED_NOTE];
     if (c.loadNote) parts.push(`[${c.loadNote}]`);
+    if (c.note) parts.push(`[${c.note}]`);
     if (c.isTruncated || offset > 0) {
       parts.push(
         `[Characters ${offset}-${offset + c.fullText.length} of ${c.totalLength}. Call again with a larger offset for more.]`
@@ -559,6 +575,19 @@ tool(
     const staged = await stageFiles((cmd, a) => bridge.call(cmd, a), files);
     return describeOrThrow(await bridge.call<ActionResult>("upload-file", { ...rest, files: staged }, 30_000));
   }
+);
+
+tool(
+  "click-password-manager-prompt",
+  "Press the user's password manager's own sign-in prompt (the pill it shows at the top or bottom of a page), which " +
+    "click-element cannot reach. It does what the user's click would: the password manager signs in with the first " +
+    "login it offers, or asks the user to unlock it. This tool sees neither which, nor any credential; look at the " +
+    "page afterwards. It brings the tab and window to the front and moves the real mouse pointer, so only use it " +
+    "when a sign-in the user asked for needs it. Linux with KDE Plasma on Wayland only. Off by default; the switch " +
+    "is in the extension options.",
+  { tabId: z.number().int().describe("Tab id from get-list-of-open-tabs") },
+  { openWorldHint: true },
+  async ({ tabId }) => describeOrThrow(await pressPrompt(bridge, tabId))
 );
 
 function describeOrThrow(r: ActionResult) {

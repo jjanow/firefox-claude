@@ -105,10 +105,53 @@ untrusted data. This is not a guarantee. The real limits are the per-site grants
   not read, and only an action aimed at such a frame opens a grant tab (a snapshot never does, so ad frames cannot
   flood the user with requests). The top page's own checks still apply first. This needs the `webNavigation`
   permission, used only to list a tab's frames and their URLs and to notice top-level navigations.
+- **PDF tabs** (2026-12-22): Firefox runs its PDF viewer out of reach of add-ons, so for such a tab the background page
+  downloads the tab's address again with the user's cookies and extracts the text. Only the tab's own address is ever
+  requested, never one Claude supplies, and only after the usual checks (site grant, deny list) and after Firefox has
+  refused the add-on access to the tab. The checks run again on the address the server finally answered from, before
+  any of the answer is read; an answer that is not a PDF is refused, naming only its content type. Remaining gaps: the
+  request also goes out for the other pages Firefox closes to add-ons (its JSON viewer, error pages), since only the
+  answer tells them apart; and a
+  redirect is followed before its target can be checked, so with **Allow all sites** a deny-listed site can receive
+  the request (its answer is never read), and only
+  the last address of a chain is checked. Limits: 50 MB, 15 s for the download, 8 s to open, about 10 s of text per
+  call. Container tabs are requested without cookies and the result says so; private windows are refused. The PDF is
+  parsed in a worker by pdf.js, which is packed into the add-on (nothing is loaded from the network, and the add-on's
+  content security policy blocks `eval`). It is a parser of untrusted files: keep `pdfjs-dist` up to date.
 - **Reloading the add-on** (`reload-extension`, 2026-12-14): reloads the add-on from its folder, so Claude can pick
   up a version it rebuilt. It can only load what is on disk, which a local process could already change. Its own
   switch ("Reload the add-on", on by default); the reload is audit-logged, the `extension-info` polls that follow
   are not (they read no page).
+- **Pressing the password manager's sign-in prompt** (`click-password-manager-prompt`): the only tool that sends real
+  mouse input to the desktop. Off by default, with its own switch; site grant and deny list apply; the start and the
+  outcome of each press are in the activity log. The caller passes a tab id and nothing else: no position, key or
+  selector. It never reads a field or credential, has no keyboard, and presses at most once per call.
+  - *What must hold before the press:* exactly one `com-1password-uso` element, with a closed shadow root holding one
+    iframe at `moz-extension://<uuid>/inline/universal-sign-on/universal-sign-on.html`, made for this very tab, that
+    really loaded (Firefox's own frame list), in its usual collapsed size, still, uncovered; the tab active and
+    focused; KWin reporting that window (found by a random mark in its title) as active and topmost at the spot. Then
+    the pointer moves there, and Firefox must report a genuine (`isTrusted`) mouse arrival on that iframe within 2 px
+    of the button, with no button or modifier held. Everything is checked again with a second
+    arrival, the extension last, right before the button goes down. KWin does not list popups, so a permission panel over the spot is caught by the arrival check.
+  - *A page faking the prompt:* it can create the element, but needs an add-on frame that loads, so it must know that
+    add-on's address (random per profile) and the tab's id. Even then it gains one real click on its own page or on
+    that add-on's page: user activation, as when a user clicks a misleading button. It gains no credential; which
+    login is offered for which site stays the password manager's decision.
+  - *What remains:* the time between the last check and the press (normally milliseconds; the press is refused 0.35 s
+    after the second arrival), in which the page could swap what is under the pointer. If the click lands on the top
+    page itself, the result says so; a click in a frame swapped in at that moment is not noticed. A permission panel
+    that opens in that gap is not answered: Firefox ignores its buttons for the first half second (tested; `security.notification_enable_delay`, so do not set that to 0). The tool cannot see what the pill offers, so it
+    may start a sign-in with the first of several logins, or raise the password manager's unlock request.
+  - *Prompt injection:* a page that talks Claude into using it can start a sign-in on a granted site. With **Change
+    settings** on, Claude can also turn this switch on itself, like any other tool switch.
+  - *Local:* the click goes through a virtual mouse (`/dev/uinput`) that exists only during the call. The account
+    needs write access to `/dev/uinput`, which gives every program running as you the same power (keys included), past
+    Wayland's usual isolation: a cost of its own where that access is not already open. The environment
+    variable that swaps the helper program is for tests; whoever sets it can already run programs as you.
 - **Local trust boundary:** any process running as your user can connect to the unix socket and drive the browser
   within the limits above. Such a process can already read your Firefox profile directly, so this adds no new
   privilege, but don't run this on a shared account.
+- **Windows named pipe:** the default permissions (checked on Windows Server 2025) let other accounts open the pipe
+  read-only. They can't send requests, and answers go only to the client that asked. Another account on the same PC
+  could create a pipe of that name before Firefox starts and pose as the browser to Claude; don't share the PC with
+  accounts you don't trust.
